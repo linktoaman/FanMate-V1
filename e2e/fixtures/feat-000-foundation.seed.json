@@ -1,0 +1,209 @@
+{
+  "fixtures": {
+    "northbank-v1": {
+      "contractVersion": 1,
+      "revision": "northbank.v1",
+      "event": {
+        "id": "event-northbank",
+        "homeTeam": "Harbor FC",
+        "awayTeam": "Summit City",
+        "venue": "Northbank Stadium",
+        "dateLabel": "Sat, Mar 21 · 6:30 PM ET"
+      },
+      "group": {
+        "members": [
+          {
+            "id": "morgan",
+            "name": "Morgan Lee",
+            "location": "West Concourse, near Section 114"
+          }
+        ],
+        "landmarks": [
+          { "id": "north-gate-mural", "name": "North Gate mural" },
+          { "id": "concourse-clock", "name": "Section 114 concourse clock" },
+          { "id": "east-plaza-fountain", "name": "East Plaza fountain" }
+        ]
+      },
+      "seats": {
+        "attendee": { "id": "seat-attendee", "section": "208", "row": "C", "seat": "12" },
+        "other": { "id": "seat-other", "section": "114", "row": "H", "seat": "9" },
+        "group": { "id": "seat-group", "section": "114", "row": "H", "seat": "8" },
+        "swapCandidateSeatId": "seat-other"
+      },
+      "lost": {
+        "report": {
+          "id": "scarf-report",
+          "item": "Navy knit scarf",
+          "description": "White stripes and a stitched club crest",
+          "lastSeen": "Section 114 concourse"
+        },
+        "candidate": {
+          "id": "scarf-candidate",
+          "reportId": "scarf-report",
+          "description": "A navy knit scarf with white stripes and a stitched club crest was found near Section 114."
+        },
+        "verificationDetails": [
+          { "id": "stripes", "label": "White stripes" },
+          { "id": "crest", "label": "Stitched club crest" }
+        ],
+        "pickup": {
+          "candidateId": "scarf-candidate",
+          "instructions": "For mock pickup, visit the fictional Guest Services desk by North Gate. Ask for the navy knit scarf and mention your mock verification result."
+        }
+      }
+    }
+  },
+  "builds": {
+    "installed-frontend": {
+      "files": {
+        "index.html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>FanMate</title><link rel=\"stylesheet\" href=\"/assets/fanmate.css\"><script type=\"module\" src=\"/assets/fanmate.js\"></script></head><body><h1>FanMate at Northbank Stadium</h1></body></html>\n",
+        "assets/fanmate.js": "import './startup.js';\n",
+        "assets/fanmate.css": "body { color: #15253a; }\n",
+        "assets/startup.js": "export const venue = 'Northbank Stadium';\n",
+        ".vite/manifest.json": "{\"index.html\":{\"file\":\"assets/fanmate.js\",\"src\":\"index.html\",\"isEntry\":true,\"imports\":[\"_startup.js\"],\"css\":[\"assets/fanmate.css\"]},\"_startup.js\":{\"file\":\"assets/startup.js\"}}\n"
+      }
+    }
+  },
+  "artifactCases": {
+    "complete-package": {
+      "buildRef": "installed-frontend",
+      "fixtureRef": "northbank-v1"
+    },
+    "missing-entry": {
+      "buildRef": "installed-frontend",
+      "omitBuildFiles": ["index.html"],
+      "fixtureRef": "northbank-v1"
+    },
+    "missing-entry-script": {
+      "buildRef": "installed-frontend",
+      "omitBuildFiles": ["assets/fanmate.js"],
+      "fixtureRef": "northbank-v1"
+    },
+    "missing-entry-stylesheet": {
+      "buildRef": "installed-frontend",
+      "omitBuildFiles": ["assets/fanmate.css"],
+      "fixtureRef": "northbank-v1"
+    },
+    "missing-imported-script": {
+      "buildRef": "installed-frontend",
+      "omitBuildFiles": ["assets/startup.js"],
+      "fixtureRef": "northbank-v1"
+    },
+    "missing-manifest": {
+      "buildRef": "installed-frontend",
+      "omitBuildFiles": [".vite/manifest.json"],
+      "fixtureRef": "northbank-v1"
+    },
+    "missing-fixture": {
+      "buildRef": "installed-frontend",
+      "fixtureRef": null
+    },
+    "invalid-fixture": {
+      "buildRef": "installed-frontend",
+      "fixtureRef": null,
+      "fixtureText": "{\"contractVersion\":"
+    },
+    "preview-without-artifacts": {
+      "buildRef": null,
+      "fixtureRef": null
+    }
+  },
+  "requests": {
+    "scenario-success": {
+      "method": "GET",
+      "path": "/api/v1/scenario",
+      "status": 200,
+      "bodyFixtureRef": "northbank-v1"
+    },
+    "scenario-unavailable": {
+      "method": "GET",
+      "path": "/api/v1/scenario",
+      "status": 503,
+      "body": { "detail": "Scenario unavailable" }
+    },
+    "installed-entry": {
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "bodyBuildFile": "index.html"
+    },
+    "installed-entry-script": {
+      "method": "GET",
+      "path": "/assets/fanmate.js",
+      "status": 200,
+      "bodyBuildFile": "assets/fanmate.js"
+    },
+    "installed-entry-stylesheet": {
+      "method": "GET",
+      "path": "/assets/fanmate.css",
+      "status": 200,
+      "bodyBuildFile": "assets/fanmate.css"
+    },
+    "installed-imported-script": {
+      "method": "GET",
+      "path": "/assets/startup.js",
+      "status": 200,
+      "bodyBuildFile": "assets/startup.js"
+    },
+    "unknown-asset-path": {
+      "method": "GET",
+      "path": "/assets/not-installed.js",
+      "status": 404,
+      "body": { "detail": "Not Found" }
+    },
+    "unknown-api-path": {
+      "method": "GET",
+      "path": "/api/v1/not-installed",
+      "status": 404,
+      "body": { "detail": "Not Found" }
+    },
+    "deployment-ready": {
+      "method": "GET",
+      "path": "/health/ready",
+      "status": 200,
+      "body": { "status": "ready" }
+    },
+    "deployment-unavailable": {
+      "method": "GET",
+      "path": "/health/ready",
+      "status": 503,
+      "body": { "status": "unavailable" }
+    },
+    "preview-healthy": {
+      "method": "GET",
+      "path": "/api/health",
+      "status": 200,
+      "body": { "status": "ok" }
+    }
+  },
+  "scenarios": {
+    "FAC-001": {
+      "complete-package": ["scenario-success"]
+    },
+    "FAC-002": {
+      "missing-fixture": ["scenario-unavailable"],
+      "invalid-fixture": ["scenario-unavailable"]
+    },
+    "FAC-003": {
+      "complete-package": [
+        "installed-entry",
+        "installed-entry-script",
+        "installed-imported-script",
+        "installed-entry-stylesheet",
+        "unknown-asset-path",
+        "unknown-api-path"
+      ]
+    },
+    "FAC-004": {
+      "complete-package": ["deployment-ready"],
+      "missing-entry": ["deployment-unavailable"],
+      "missing-entry-script": ["deployment-unavailable"],
+      "missing-entry-stylesheet": ["deployment-unavailable"],
+      "missing-imported-script": ["deployment-unavailable"],
+      "missing-manifest": ["deployment-unavailable"],
+      "missing-fixture": ["deployment-unavailable"],
+      "invalid-fixture": ["deployment-unavailable"],
+      "preview-without-artifacts": ["preview-healthy"]
+    }
+  }
+}
