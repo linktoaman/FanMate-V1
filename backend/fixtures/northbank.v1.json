@@ -1,0 +1,52 @@
+{
+  "contractVersion": 1,
+  "revision": "northbank.v1",
+  "event": {
+    "id": "event-northbank",
+    "homeTeam": "Harbor FC",
+    "awayTeam": "Summit City",
+    "venue": "Northbank Stadium",
+    "dateLabel": "Sat, Mar 21 · 6:30 PM ET"
+  },
+  "group": {
+    "members": [
+      {
+        "id": "morgan",
+        "name": "Morgan Lee",
+        "location": "West Concourse, near Section 114"
+      }
+    ],
+    "landmarks": [
+      { "id": "north-gate-mural", "name": "North Gate mural" },
+      { "id": "concourse-clock", "name": "Section 114 concourse clock" },
+      { "id": "east-plaza-fountain", "name": "East Plaza fountain" }
+    ]
+  },
+  "seats": {
+    "attendee": { "id": "seat-attendee", "section": "208", "row": "C", "seat": "12" },
+    "other": { "id": "seat-other", "section": "114", "row": "H", "seat": "9" },
+    "group": { "id": "seat-group", "section": "114", "row": "H", "seat": "8" },
+    "swapCandidateSeatId": "seat-other"
+  },
+  "lost": {
+    "report": {
+      "id": "scarf-report",
+      "item": "Navy knit scarf",
+      "description": "White stripes and a stitched club crest",
+      "lastSeen": "Section 114 concourse"
+    },
+    "candidate": {
+      "id": "scarf-candidate",
+      "reportId": "scarf-report",
+      "description": "A navy knit scarf with white stripes and a stitched club crest was found near Section 114."
+    },
+    "verificationDetails": [
+      { "id": "stripes", "label": "White stripes" },
+      { "id": "crest", "label": "Stitched club crest" }
+    ],
+    "pickup": {
+      "candidateId": "scarf-candidate",
+      "instructions": "For mock pickup, visit the fictional Guest Services desk by North Gate. Ask for the navy knit scarf and mention your mock verification result."
+    }
+  }
+}
