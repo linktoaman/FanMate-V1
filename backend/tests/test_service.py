@@ -8,12 +8,13 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from api.main import BUILD_PATH, create_app
+from api.main import create_app
 from api.scenario import SCENARIO_PATH
 
 pytestmark = pytest.mark.anyio
 SCENARIO_ROUTE = "/api/v1/scenario"
 READY_ROUTE = "/health/ready"
+PREVIEW_HEALTH_ROUTE = "/api/health"
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ def anyio_backend() -> str:
 
 @asynccontextmanager
 async def _scenario_client(
-    fixture: Path, build_path: Path = BUILD_PATH,
+    fixture: Path, build_path: Path,
 ) -> AsyncIterator[AsyncClient]:
     app = create_app(scenario_path=fixture, build_path=build_path)
     async with (
@@ -41,15 +42,31 @@ def _check_equal(actual: object, expected: object) -> None:
         pytest.fail(f"Expected {expected!r}, got {actual!r}")
 
 
+async def _check_preview_health(client: AsyncClient) -> None:
+    response = await client.get(PREVIEW_HEALTH_ROUTE)
+    _check_equal(response.status_code, 200)
+    _check_equal(response.json(), {"status": "ok"})
+
+
+async def _check_readiness(
+    client: AsyncClient, status_code: int, readiness_status: str,
+) -> None:
+    response = await client.get(READY_ROUTE)
+    _check_equal(response.status_code, status_code)
+    _check_equal(response.json(), {"status": readiness_status})
+    _check_equal(response.headers["cache-control"], "no-store")
+
+
 async def test_serves_validated_version_one_snapshot(tmp_path: Path) -> None:
     """Verify the v1 wire payload is served from the startup snapshot.
 
     c6978d161be74106bf74812004ae28fe / TASK-002 / AC-002.
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
     """
     raw_fixture = SCENARIO_PATH.read_bytes()
     fixture = tmp_path / SCENARIO_PATH.name
     fixture.write_bytes(raw_fixture)
-    async with _scenario_client(fixture) as client:
+    async with _scenario_client(fixture, fixture.parent / "dist") as client:
         fixture.unlink()
         response = await client.get(SCENARIO_ROUTE)
 
@@ -67,7 +84,7 @@ async def test_serves_validated_version_one_snapshot(tmp_path: Path) -> None:
 
 
 async def _assert_unavailable(fixture: Path) -> None:
-    async with _scenario_client(fixture) as client:
+    async with _scenario_client(fixture, fixture.parent / "dist") as client:
         response = await client.get(SCENARIO_ROUTE)
     _check_equal(response.status_code, 503)
     _check_equal(response.json(), {"detail": "Scenario unavailable"})
@@ -84,6 +101,7 @@ async def test_missing_or_malformed_fixture_is_unavailable(
     """Verify missing and malformed fixtures yield sanitized 503s.
 
     c6978d161be74106bf74812004ae28fe / TASK-002 / AC-002.
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
     """
     fixture = tmp_path / SCENARIO_PATH.name
     if contents is not None:
@@ -118,6 +136,7 @@ async def test_invalid_fixture_is_unavailable(
     """Verify schema and reference violations yield sanitized 503s.
 
     c6978d161be74106bf74812004ae28fe / TASK-002 / AC-002.
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
     """
     data = json.loads(SCENARIO_PATH.read_bytes())
     record = data
@@ -164,9 +183,10 @@ def packaged_build(tmp_path: Path) -> Path:
 
 
 async def test_serves_packaged_entry_and_assets(packaged_build: Path) -> None:
-    """Verify build files are served and only real files resolve.
+    """Verify a ready package serves static files and the scenario API.
 
     c6978d161be74106bf74812004ae28fe / TASK-003 / AC-003.
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
     """
     for namespace in ("api", "health"):
         (packaged_build / namespace).mkdir()
@@ -188,7 +208,7 @@ async def test_serves_packaged_entry_and_assets(packaged_build: Path) -> None:
             response = await client.get(path)
             _check_equal(response.status_code, 404)
             _check_equal(response.json(), {"detail": "Not Found"})
-        for path in ("/api/health", READY_ROUTE):
+        for path in (PREVIEW_HEALTH_ROUTE, READY_ROUTE):
             response = await client.get(f"{path}/")
             _check_equal(response.status_code, 307)
             _check_equal(
@@ -197,14 +217,46 @@ async def test_serves_packaged_entry_and_assets(packaged_build: Path) -> None:
             _check_equal((await client.post(path)).status_code, 405)
         for path in ("/api/missing", "/health/missing"):
             _check_equal((await client.post(path)).status_code, 404)
-        response = await client.get(READY_ROUTE)
-        _check_equal(response.status_code, 200)
-        _check_equal(response.json(), {"status": "ready"})
+        scenario = await client.get(SCENARIO_ROUTE)
+        _check_equal(scenario.status_code, 200)
+        _check_equal(scenario.json(), json.loads(SCENARIO_PATH.read_bytes()))
+        await _check_readiness(client, 200, "ready")
+        await _check_preview_health(client)
+
+
+async def test_scenario_exposure_is_read_only(packaged_build: Path) -> None:
+    """Verify public reads set no cookie and reject mutation methods.
+
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
+    """
+    async with _scenario_client(SCENARIO_PATH, packaged_build) as client:
+        scenario = await client.get(SCENARIO_ROUTE)
+        _check_equal(scenario.status_code, 200)
+        _check_equal(scenario.headers.get("set-cookie"), None)
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            response = await client.request(method, SCENARIO_ROUTE)
+            _check_equal(response.status_code, 405)
+            _check_equal(response.headers["allow"], "GET")
+        repeated_read = await client.get(SCENARIO_ROUTE)
+        _check_equal(repeated_read.json(), scenario.json())
+        for path in (
+            f"/fixtures/{SCENARIO_PATH.name}",
+            f"/backend/fixtures/{SCENARIO_PATH.name}",
+        ):
+            response = await client.get(path)
+            _check_equal(response.status_code, 404)
+            _check_equal(response.json(), {"detail": "Not Found"})
 
 
 @pytest.mark.parametrize(
     "missing",
-    ("index.html", "assets/app.js", "assets/app.css", "assets/startup.js"),
+    (
+        "index.html",
+        "assets/app.js",
+        "assets/app.css",
+        "assets/startup.js",
+        ".vite/manifest.json",
+    ),
 )
 async def test_missing_build_file_is_not_ready(
     packaged_build: Path, missing: str,
@@ -212,16 +264,18 @@ async def test_missing_build_file_is_not_ready(
     """Verify build failures do not affect scenario or preview health.
 
     c6978d161be74106bf74812004ae28fe / TASK-003 / AC-003.
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
     """
     async with _scenario_client(SCENARIO_PATH, packaged_build) as client:
+        await _check_readiness(client, 200, "ready")
         (packaged_build / missing).unlink()
-        response = await client.get(READY_ROUTE)
-        _check_equal(response.status_code, 503)
-        _check_equal(response.json(), {"status": "unavailable"})
+        await _check_readiness(client, 503, "unavailable")
         missing_route = "/" if missing == "index.html" else f"/{missing}"
         _check_equal((await client.get(missing_route)).status_code, 404)
+        if missing != "index.html":
+            _check_equal((await client.get("/")).status_code, 200)
         _check_equal((await client.get(SCENARIO_ROUTE)).status_code, 200)
-        _check_equal((await client.get("/api/health")).json(), {"status": "ok"})
+        await _check_preview_health(client)
 
 
 @pytest.mark.parametrize("contents", (None, '{"contractVersion": 2}'))
@@ -231,17 +285,16 @@ async def test_missing_or_invalid_scenario_is_not_ready(
     """Verify scenario failures block readiness even with a working build.
 
     c6978d161be74106bf74812004ae28fe / TASK-003 / AC-003.
+    c6978d161be74106bf74812004ae28fe / TASK-004 / AC-004.
     """
     fixture = tmp_path / SCENARIO_PATH.name
     if contents is not None:
         fixture.write_text(contents, encoding="utf-8")
 
     async with _scenario_client(fixture, packaged_build) as client:
-        response = await client.get(READY_ROUTE)
-        _check_equal(response.status_code, 503)
-        _check_equal(response.json(), {"status": "unavailable"})
+        await _check_readiness(client, 503, "unavailable")
         scenario = await client.get(SCENARIO_ROUTE)
         _check_equal(scenario.status_code, 503)
         _check_equal(scenario.json(), {"detail": "Scenario unavailable"})
         _check_equal((await client.get("/")).status_code, 200)
-        _check_equal((await client.get("/api/health")).status_code, 200)
+        await _check_preview_health(client)
