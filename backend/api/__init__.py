@@ -1,0 +1,1 @@
+"""FanMate API package."""
