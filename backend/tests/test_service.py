@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from api.main import create_app
+from api.main import BUILD_PATH, create_app
 from api.scenario import SCENARIO_PATH
 
 pytestmark = pytest.mark.anyio
 SCENARIO_ROUTE = "/api/v1/scenario"
+READY_ROUTE = "/health/ready"
 
 
 @pytest.fixture
@@ -22,8 +23,10 @@ def anyio_backend() -> str:
 
 
 @asynccontextmanager
-async def _scenario_client(fixture: Path) -> AsyncIterator[AsyncClient]:
-    app = create_app(scenario_path=fixture)
+async def _scenario_client(
+    fixture: Path, build_path: Path = BUILD_PATH,
+) -> AsyncIterator[AsyncClient]:
+    app = create_app(scenario_path=fixture, build_path=build_path)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(
@@ -31,6 +34,11 @@ async def _scenario_client(fixture: Path) -> AsyncIterator[AsyncClient]:
         ) as client,
     ):
         yield client
+
+
+def _check_equal(actual: object, expected: object) -> None:
+    if actual != expected:
+        pytest.fail(f"Expected {expected!r}, got {actual!r}")
 
 
 async def test_serves_validated_version_one_snapshot(tmp_path: Path) -> None:
@@ -45,24 +53,24 @@ async def test_serves_validated_version_one_snapshot(tmp_path: Path) -> None:
         fixture.unlink()
         response = await client.get(SCENARIO_ROUTE)
 
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "application/json"
+    _check_equal(response.status_code, 200)
+    _check_equal(response.headers["content-type"], "application/json")
     data = response.json()
-    assert data == json.loads(raw_fixture)
-    assert data["contractVersion"] == 1
-    assert data["event"]["id"] == "event-northbank"
+    _check_equal(data, json.loads(raw_fixture))
+    _check_equal(data["contractVersion"], 1)
+    _check_equal(data["event"]["id"], "event-northbank")
     seats = data["seats"]
-    assert seats["swapCandidateSeatId"] == seats["other"]["id"]
+    _check_equal(seats["swapCandidateSeatId"], seats["other"]["id"])
     lost = data["lost"]
-    assert lost["candidate"]["reportId"] == lost["report"]["id"]
-    assert lost["pickup"]["candidateId"] == lost["candidate"]["id"]
+    _check_equal(lost["candidate"]["reportId"], lost["report"]["id"])
+    _check_equal(lost["pickup"]["candidateId"], lost["candidate"]["id"])
 
 
 async def _assert_unavailable(fixture: Path) -> None:
     async with _scenario_client(fixture) as client:
         response = await client.get(SCENARIO_ROUTE)
-    assert response.status_code == 503
-    assert response.json() == {"detail": "Scenario unavailable"}
+    _check_equal(response.status_code, 503)
+    _check_equal(response.json(), {"detail": "Scenario unavailable"})
 
 
 @pytest.mark.parametrize(
@@ -123,3 +131,117 @@ async def test_invalid_fixture_is_unavailable(
     fixture = tmp_path / SCENARIO_PATH.name
     fixture.write_text(json.dumps(data), encoding="utf-8")
     await _assert_unavailable(fixture)
+
+
+@pytest.fixture
+def packaged_build(tmp_path: Path) -> Path:
+    """Create a minimal Vite-like build independent of npm."""
+    build = tmp_path / "dist"
+    (build / "assets").mkdir(parents=True)
+    (build / ".vite").mkdir()
+    (build / "index.html").write_text(
+        '<script type="module" src="/assets/app.js"></script>'
+        '<link rel="stylesheet" href="./assets/app.css">',
+        encoding="utf-8",
+    )
+    (build / "assets/app.js").write_text(
+        'import "./startup.js";', encoding="utf-8",
+    )
+    (build / "assets/startup.js").write_text("export {};", encoding="utf-8")
+    (build / "assets/app.css").write_text("body {}", encoding="utf-8")
+    (build / ".vite/manifest.json").write_text(
+        json.dumps({
+            "index.html": {
+                "file": "assets/app.js",
+                "imports": ["_startup.js"],
+                "css": ["assets/app.css"],
+            },
+            "_startup.js": {"file": "assets/startup.js"},
+        }),
+        encoding="utf-8",
+    )
+    return build
+
+
+async def test_serves_packaged_entry_and_assets(packaged_build: Path) -> None:
+    """Verify build files are served and only real files resolve.
+
+    c6978d161be74106bf74812004ae28fe / TASK-003 / AC-003.
+    """
+    for namespace in ("api", "health"):
+        (packaged_build / namespace).mkdir()
+        (packaged_build / namespace / "missing").write_text(
+            "not public", encoding="utf-8",
+        )
+
+    async with _scenario_client(SCENARIO_PATH, packaged_build) as client:
+        for path, file_name in (
+            ("/", "index.html"),
+            ("/assets/app.js", "assets/app.js"),
+            ("/assets/app.css", "assets/app.css"),
+        ):
+            response = await client.get(path)
+            _check_equal(response.status_code, 200)
+            expected = (packaged_build / file_name).read_bytes()
+            _check_equal(response.content, expected)
+        for path in ("/missing", "/api/missing", "/health/missing"):
+            response = await client.get(path)
+            _check_equal(response.status_code, 404)
+            _check_equal(response.json(), {"detail": "Not Found"})
+        for path in ("/api/health", READY_ROUTE):
+            response = await client.get(f"{path}/")
+            _check_equal(response.status_code, 307)
+            _check_equal(
+                response.headers["location"], f"http://fanmate.test{path}",
+            )
+            _check_equal((await client.post(path)).status_code, 405)
+        for path in ("/api/missing", "/health/missing"):
+            _check_equal((await client.post(path)).status_code, 404)
+        response = await client.get(READY_ROUTE)
+        _check_equal(response.status_code, 200)
+        _check_equal(response.json(), {"status": "ready"})
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ("index.html", "assets/app.js", "assets/app.css", "assets/startup.js"),
+)
+async def test_missing_build_file_is_not_ready(
+    packaged_build: Path, missing: str,
+) -> None:
+    """Verify build failures do not affect scenario or preview health.
+
+    c6978d161be74106bf74812004ae28fe / TASK-003 / AC-003.
+    """
+    async with _scenario_client(SCENARIO_PATH, packaged_build) as client:
+        (packaged_build / missing).unlink()
+        response = await client.get(READY_ROUTE)
+        _check_equal(response.status_code, 503)
+        _check_equal(response.json(), {"status": "unavailable"})
+        missing_route = "/" if missing == "index.html" else f"/{missing}"
+        _check_equal((await client.get(missing_route)).status_code, 404)
+        _check_equal((await client.get(SCENARIO_ROUTE)).status_code, 200)
+        _check_equal((await client.get("/api/health")).json(), {"status": "ok"})
+
+
+@pytest.mark.parametrize("contents", (None, '{"contractVersion": 2}'))
+async def test_missing_or_invalid_scenario_is_not_ready(
+    packaged_build: Path, tmp_path: Path, contents: str | None,
+) -> None:
+    """Verify scenario failures block readiness even with a working build.
+
+    c6978d161be74106bf74812004ae28fe / TASK-003 / AC-003.
+    """
+    fixture = tmp_path / SCENARIO_PATH.name
+    if contents is not None:
+        fixture.write_text(contents, encoding="utf-8")
+
+    async with _scenario_client(fixture, packaged_build) as client:
+        response = await client.get(READY_ROUTE)
+        _check_equal(response.status_code, 503)
+        _check_equal(response.json(), {"status": "unavailable"})
+        scenario = await client.get(SCENARIO_ROUTE)
+        _check_equal(scenario.status_code, 503)
+        _check_equal(scenario.json(), {"detail": "Scenario unavailable"})
+        _check_equal((await client.get("/")).status_code, 200)
+        _check_equal((await client.get("/api/health")).status_code, 200)

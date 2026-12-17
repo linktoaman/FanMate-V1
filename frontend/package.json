@@ -8,13 +8,26 @@
     "build": "vite build"
   },
   "jest": {
-    "passWithNoTests": true
+    "collectCoverageFrom": [
+      "src/**/*.{js,jsx}"
+    ],
+    "transform": {
+      "^.+\\.jsx?$": [
+        "babel-jest",
+        {
+          "presets": [["@babel/preset-react", { "runtime": "automatic" }]],
+          "plugins": ["@babel/plugin-transform-modules-commonjs"]
+        }
+      ]
+    }
   },
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@babel/plugin-transform-modules-commonjs": "^7.29.17",
+    "@babel/preset-react": "^7.29.17",
     "@eslint/js": "^9.0.0",
     "@vitejs/plugin-react": "^5.0.0",
     "eslint": "^9.0.0",
